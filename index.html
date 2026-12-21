@@ -70,4 +70,415 @@ ul{list-style:none;padding:0}
 .cur.playing .eq,.cur.loading .eq{display:flex}
 .eq i{flex:1;background:var(--accent);border-radius:1px;height:30%}
 .playing .eq i{animation:eq 900ms ease-in-out infinite alternate}
-.playing .eq
+.playing .eq i:nth-child(2){animation-delay:-300ms}
+.playing .eq i:nth-child(3){animation-delay:-600ms}
+@keyframes eq{to{height:100%}}
+.skel{height:68px;border-radius:14px;background:linear-gradient(90deg,var(--surface),var(--surface2),var(--surface));background-size:200% 100%;animation:sh 1.3s linear infinite;margin-bottom:8px}
+@keyframes sh{to{background-position:-200% 0}}
+.msg{text-align:center;color:var(--muted);padding:36px 12px}
+.msg.err{color:var(--danger)}
+.msg button{margin-top:14px}
+.btn{height:42px;padding:0 20px;border-radius:999px;background:var(--surface2);font-weight:600}
+.btn.primary{background:var(--accent);color:var(--accent-ink)}
+.more{display:block;margin:14px auto 0}
+footer{color:var(--muted);font-size:12px;text-align:center;padding:24px 0 8px}
+footer a{color:inherit}
+
+/* player */
+.player{position:fixed;left:0;right:0;bottom:0;z-index:10;background:var(--surface);border-top:1px solid var(--line);
+        padding:10px 16px calc(10px + env(safe-area-inset-bottom))}
+@supports (backdrop-filter:blur(1px)){.player{background:color-mix(in srgb,var(--surface) 90%,transparent);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px)}}
+.player .in{max-width:720px;margin:0 auto;display:grid;grid-template-columns:48px minmax(0,1fr) auto auto;
+            grid-template-areas:"art text side ctrl";gap:10px 12px;align-items:center}
+.player .art{grid-area:art}
+.player .text{grid-area:text;min-width:0}
+.player .side{grid-area:side;display:flex;gap:2px;align-items:center}
+.ctrl{grid-area:ctrl;display:flex;align-items:center;gap:6px}
+.status{font-size:13px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.status.live::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--accent);margin-right:6px;vertical-align:1px}
+.status.error{color:var(--danger);white-space:normal;line-height:1.25}
+.ib{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;color:var(--text);position:relative}
+.ib:hover{background:var(--surface2)}
+.ib.fav{height:44px}
+.ib.on{color:var(--accent)}
+.sleep .lab{position:absolute;bottom:3px;left:0;right:0;text-align:center;font-size:10px;font-weight:700;line-height:1;color:var(--accent)}
+.pp{width:56px;height:56px;border-radius:50%;background:var(--accent);color:var(--accent-ink);display:grid;place-items:center}
+.pp:hover{background:var(--accent)}
+.pp .ico{width:30px;height:30px}
+.vol{width:90px;accent-color:var(--accent)}
+@media (max-width:520px){
+  .player .in{grid-template-columns:48px minmax(0,1fr) auto;grid-template-areas:"art text side" "ctrl ctrl ctrl"}
+  .ctrl{justify-content:center;gap:22px}
+}
+@media (pointer:coarse){.vol{display:none}}
+</style>
+</head>
+<body>
+<noscript><p style="padding:24px">This app needs JavaScript.</p></noscript>
+
+<header class="top"><div class="wrap">
+  <div class="brand">
+    <div class="logo"><svg class="ico line" viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="12" rx="3"/><circle cx="9" cy="14" r="2.2"/><path d="M14 12.500h4M14 16h4M7 8l10-5"/></svg></div>
+    <h1>Radio</h1>
+  </div>
+  <label class="search">
+    <svg class="ico line" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.350-4.350"/></svg>
+    <input id="q" type="search" placeholder="Search stations" aria-label="Search stations" autocomplete="off" enterkeyhint="search">
+  </label>
+  <div class="filters" id="filters">
+    <select id="country" aria-label="Country"></select>
+    <div class="chips" id="chips" role="group" aria-label="Genre"></div>
+  </div>
+  <div class="tabs" role="tablist" id="tabs"></div>
+</div></header>
+
+<main class="wrap">
+  <ul id="list" aria-live="polite"></ul>
+  <div id="state"></div>
+  <footer>Station directory by the community-run <a href="https://www.radio-browser.info" target="_blank" rel="noopener">Radio Browser</a>. Streams belong to their broadcasters.</footer>
+</main>
+
+<section class="player" id="player" aria-label="Player" hidden>
+  <div class="in">
+    <div class="art" id="pArt"></div>
+    <div class="text">
+      <div class="name" id="pName"></div>
+      <div class="status" id="pStatus" role="status" aria-live="polite"></div>
+    </div>
+    <div class="side">
+      <button class="ib fav" id="pFav" aria-label="Add to favourites"></button>
+      <button class="ib sleep" id="pSleep" aria-label="Sleep timer: off"></button>
+    </div>
+    <div class="ctrl">
+      <button class="ib" id="pPrev" aria-label="Previous station"></button>
+      <button class="pp" id="pPlay" aria-label="Play"></button>
+      <button class="ib" id="pNext" aria-label="Next station"></button>
+      <input class="vol" id="pVol" type="range" min="0" max="1" step="0.01" value="1" aria-label="Volume">
+    </div>
+  </div>
+</section>
+
+<script>
+(() => {
+'use strict';
+
+/* ---------- helpers ---------- */
+const $ = s => document.querySelector(s);
+const store = {
+  get(k, d){ try{ const v = localStorage.getItem('radio.' + k); return v == null ? d : JSON.parse(v); }catch{ return d; } },
+  set(k, v){ try{ localStorage.setItem('radio.' + k, JSON.stringify(v)); }catch{} }
+};
+function h(tag, props, ...kids){
+  const e = document.createElement(tag);
+  for(const [k, v] of Object.entries(props || {})){
+    if(k === 'class') e.className = v;
+    else if(k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if(v === true) e.setAttribute(k, '');
+    else if(v !== false && v != null) e.setAttribute(k, v);
+  }
+  for(const c of kids.flat()){ if(c == null || c === false) continue; e.append(c.nodeType ? c : document.createTextNode(c)); }
+  return e;
+}
+const ICON = {
+  play:  '<svg class="ico" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>',
+  pause: '<svg class="ico" viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>',
+  next:  '<svg class="ico" viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zm10-12v12h2V6h-2z"/></svg>',
+  prev:  '<svg class="ico" viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.500 6l8.500 6V6z"/></svg>',
+  heart: '<svg class="ico" viewBox="0 0 24 24"><path d="M12 21.350l-1.450-1.320C5.400 15.360 2 12.280 2 8.500 2 5.420 4.420 3 7.500 3c1.740 0 3.410.81 4.500 2.090C13.090 3.810 14.760 3 16.500 3 19.580 3 22 5.420 22 8.500c0 3.780-3.400 6.860-8.550 11.540L12 21.350z"/></svg>',
+  moon:  '<svg class="ico line" viewBox="0 0 24 24"><path d="M21 12.790A9 9 0 1111.210 3 7 7 0 0021 12.790z"/></svg>'
+};
+const icon = n => { const t = document.createElement('template'); t.innerHTML = ICON[n]; return t.content.firstChild; };
+const setIcon = (el, n) => el.replaceChildren(icon(n));
+
+/* ---------- directory API (Radio Browser) ---------- */
+const MIRRORS = ['https://de1.api.radio-browser.info', 'https://nl1.api.radio-browser.info', 'https://at1.api.radio-browser.info'];
+let mirror = Math.floor(Math.random() * MIRRORS.length);
+async function api(path, params){
+  const qs = params ? '?' + new URLSearchParams(params) : '';
+  let last;
+  for(let i = 0; i < MIRRORS.length; i++){
+    const idx = (mirror + i) % MIRRORS.length;
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 8000);
+    try{
+      const r = await fetch(MIRRORS[idx] + path + qs, { signal: ctl.signal });
+      if(!r.ok) throw new Error('HTTP ' + r.status);
+      const data = await r.json();
+      mirror = idx;
+      return data;
+    }catch(e){ last = e; }
+    finally{ clearTimeout(timer); }
+  }
+  throw last;
+}
+
+/* ---------- state ---------- */
+const GENRES = [['All',''],['News','news'],['Talk','talk'],['Pop','pop'],['Rock','rock'],['Jazz','jazz'],['Classical','classical'],
+                ['Folk','folk'],['Dance','dance'],['Country','country'],['Sport','sports'],['Hip hop','hip hop'],['Ambient','ambient']];
+const PAGE = 60;
+const isHttps = location.protocol === 'https:';
+const hlsOK = !!document.createElement('audio').canPlayType('application/vnd.apple.mpegurl');
+const S = {
+  view: 'discover', q: '', cc: store.get('cc', 'IE'), tag: store.get('tag', ''),
+  list: [], offset: 0, more: false, loading: false, error: '',
+  favs: store.get('favs', []), recent: store.get('recent', []),
+  cur: store.get('last', null), ctx: [], status: 'idle', msg: ''
+};
+const slim = s => ({
+  id: s.stationuuid, name: (s.name || '').trim(), url: s.url_resolved || s.url, alt: s.url || '',
+  icon: s.favicon || '', tags: (s.tags || '').split(',').map(t => t.trim()).filter(Boolean).slice(0, 3),
+  cc: s.countrycode || '', country: s.country || '', codec: s.codec || '', kbps: s.bitrate || 0, hls: s.hls ? 1 : 0
+});
+const playable = s => !(isHttps && !/^https:/i.test(s.url)) && !(s.hls && !hlsOK);
+const isFav = id => S.favs.some(f => f.id === id);
+
+/* ---------- audio ---------- */
+const audio = new Audio();
+audio.preload = 'none';
+audio.volume = store.get('vol', 1);
+let tried = 0;
+
+function setStatus(st, msg){ S.status = st; S.msg = msg || ''; renderPlayer(); markRows(); }
+
+function start(st, opts = {}){
+  S.cur = st; tried = 0;
+  store.set('last', st);
+  if(!opts.resume){
+    S.recent = [st, ...S.recent.filter(r => r.id !== st.id)].slice(0, 15);
+    store.set('recent', S.recent);
+    // Politely tell the directory this station was played (helps its popularity ranking)
+    api('/json/url/' + encodeURIComponent(st.id)).catch(() => {});
+  }
+  setStatus('loading');
+  audio.src = st.url;
+  const p = audio.play();
+  if(p && p.catch) p.catch(e => { if(e && e.name !== 'AbortError') fail(); });
+  updateMediaSession();
+}
+function stop(){
+  audio.pause(); audio.removeAttribute('src'); audio.load();
+  setStatus('paused');
+}
+function toggle(){
+  if(!S.cur) return;
+  if(S.status === 'playing' || S.status === 'loading') stop();
+  else start(S.cur, { resume: true });
+}
+function fail(){
+  const st = S.cur;
+  if(st && tried === 0 && st.alt && st.alt !== st.url){          // fall back to the station's original URL once
+    tried = 1; audio.src = st.alt;
+    const p = audio.play(); if(p && p.catch) p.catch(() => {});
+    return;
+  }
+  audio.removeAttribute('src'); audio.load();
+  const blocked = isHttps && st && !/^https:/i.test(st.url);
+  setStatus('error', blocked ? 'Insecure stream blocked by the browser' : 'Couldn’t play this station. Try another.');
+}
+audio.addEventListener('playing', () => setStatus('playing'));
+audio.addEventListener('waiting', () => { if(S.status === 'playing') setStatus('loading'); });
+audio.addEventListener('error', () => { if(audio.getAttribute('src')) fail(); });
+
+function step(dir){
+  const list = S.ctx.length ? S.ctx : visible();
+  if(!list.length) return;
+  const i = list.findIndex(s => s.id === (S.cur && S.cur.id));
+  start(list[(i + dir + list.length) % list.length]);
+}
+
+/* sleep timer */
+const SLEEP = [0, 15, 30, 60];
+let sleepIdx = 0, sleepTimer = null;
+function cycleSleep(){
+  sleepIdx = (sleepIdx + 1) % SLEEP.length;
+  clearTimeout(sleepTimer);
+  if(SLEEP[sleepIdx]){
+    sleepTimer = setTimeout(() => { sleepIdx = 0; if(S.status === 'playing' || S.status === 'loading') stop(); renderPlayer(); }, SLEEP[sleepIdx] * 60000);
+  }
+  renderPlayer();
+}
+
+/* lock-screen / headset controls */
+function updateMediaSession(){
+  if(!('mediaSession' in navigator) || !S.cur) return;
+  try{
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: S.cur.name, artist: [S.cur.country, ...S.cur.tags].filter(Boolean).join(' · ') || 'Internet radio',
+      artwork: /^https:/i.test(S.cur.icon) ? [{ src: S.cur.icon }] : []
+    });
+    const ms = navigator.mediaSession;
+    ms.setActionHandler('play', () => { if(S.status !== 'playing' && S.status !== 'loading') toggle(); });
+    ms.setActionHandler('pause', () => { if(S.status === 'playing' || S.status === 'loading') toggle(); });
+    ms.setActionHandler('stop', stop);
+    ms.setActionHandler('previoustrack', () => step(-1));
+    ms.setActionHandler('nexttrack', () => step(1));
+  }catch{}
+}
+
+/* ---------- data loading ---------- */
+let seq = 0;
+async function load(reset, depth = 0){
+  if(S.loading && !reset) return;
+  const mine = ++seq;
+  S.loading = true; S.error = '';
+  if(reset){ S.offset = 0; S.list = []; }
+  render();
+  try{
+    const p = { hidebroken: 'true', order: 'clickcount', reverse: 'true', limit: String(PAGE), offset: String(S.offset) };
+    if(S.q) p.name = S.q;
+    if(S.cc) p.countrycode = S.cc;
+    if(S.tag) p.tag = S.tag;
+    const raw = await api('/json/stations/search', p);
+    if(mine !== seq) return;
+    S.more = raw.length === PAGE; S.offset += raw.length;
+    const seen = new Set(S.list.map(s => s.name.toLowerCase()));
+    for(const r of raw){
+      const s = slim(r), k = s.name.toLowerCase();
+      if(!s.name || !s.url || !playable(s) || seen.has(k)) continue;
+      seen.add(k); S.list.push(s);
+    }
+  }catch(e){
+    if(mine !== seq) return;
+    S.error = 'Can’t reach the station directory. Check your connection and try again.';
+  }
+  S.loading = false;
+  if(!S.error && S.more && S.list.length < 20 && depth < 3) return load(false, depth + 1);   // many results were filtered out; top up
+  render();
+}
+async function loadCountries(){
+  try{
+    const data = await api('/json/countries');
+    const opts = data.filter(c => c.iso_3166_1 && c.stationcount >= 3).sort((a, b) => a.name.localeCompare(b.name));
+    fillCountries(opts.map(c => [c.iso_3166_1, c.name]));
+  }catch{}
+}
+function fillCountries(pairs){
+  const sel = $('#country');
+  sel.replaceChildren(h('option', { value: '' }, 'All countries'), ...pairs.map(([v, n]) => h('option', { value: v }, n)));
+  if(![...sel.options].some(o => o.value === S.cc)) sel.append(h('option', { value: S.cc }, S.cc));
+  sel.value = S.cc;
+}
+
+/* ---------- rendering ---------- */
+function visible(){
+  if(S.view === 'discover') return S.list;
+  const src = S.view === 'favs' ? S.favs : S.recent;
+  const q = S.q.trim().toLowerCase();
+  return q ? src.filter(s => s.name.toLowerCase().includes(q)) : src;
+}
+function metaLine(s){
+  return [s.country || s.cc, [s.codec, s.kbps ? s.kbps + ' kbps' : ''].filter(Boolean).join(' '), s.tags.join(', ')].filter(Boolean).join(' · ');
+}
+function art(s){
+  const box = h('div', { class: 'art' }, (s.name[0] || '?').toUpperCase());
+  if(/^https?:/i.test(s.icon)){
+    const img = h('img', { src: s.icon, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' });
+    img.addEventListener('load', () => box.replaceChildren(img));
+  }
+  return box;
+}
+function row(s, ctx){
+  const cur = S.cur && S.cur.id === s.id;
+  const fav = h('button', { class: 'fav' + (isFav(s.id) ? ' on' : ''), 'aria-label': (isFav(s.id) ? 'Remove ' : 'Add ') + s.name + (isFav(s.id) ? ' from' : ' to') + ' favourites', 'aria-pressed': String(isFav(s.id)),
+    onclick: () => toggleFav(s) });
+  fav.append(icon('heart'));
+  const li = h('li', { class: 'row' + (cur ? ' cur ' + S.status : ''), 'data-id': s.id },
+    h('button', { class: 'main', onclick: () => { if(cur && S.status !== 'error') toggle(); else { S.ctx = ctx; start(s); } } },
+      art(s),
+      h('div', { style: 'min-width:0' }, h('div', { class: 'name' }, s.name), h('div', { class: 'meta' }, metaLine(s))),
+      h('div', { class: 'eq', 'aria-hidden': 'true' }, h('i'), h('i'), h('i'))),
+    fav);
+  return li;
+}
+function markRows(){
+  document.querySelectorAll('#list .row').forEach(li => {
+    const cur = S.cur && li.dataset.id === S.cur.id;
+    li.className = 'row' + (cur ? ' cur ' + S.status : '');
+  });
+}
+function render(){
+  // tabs
+  const tabs = $('#tabs');
+  tabs.replaceChildren(...[['discover', 'Discover'], ['favs', 'Favourites' + (S.favs.length ? ' (' + S.favs.length + ')' : '')], ['recent', 'Recent']].map(([v, l]) =>
+    h('button', { class: 'tab', role: 'tab', 'aria-selected': String(S.view === v), onclick: () => setView(v) }, l)));
+  $('#filters').hidden = S.view !== 'discover';
+  $('#q').placeholder = S.view === 'discover' ? 'Search stations' : 'Filter ' + (S.view === 'favs' ? 'favourites' : 'recent');
+  $('#chips').replaceChildren(...GENRES.map(([l, t]) =>
+    h('button', { class: 'chip', 'aria-pressed': String(S.tag === t), onclick: () => { S.tag = (S.tag === t ? '' : t); store.set('tag', S.tag); load(true); } }, l)));
+
+  const list = visible(), box = $('#list'), state = $('#state');
+  box.replaceChildren(...list.map(s => row(s, list)));
+  state.replaceChildren();
+  if(S.view === 'discover' && S.loading && !list.length){
+    for(let i = 0; i < 6; i++) state.append(h('div', { class: 'skel' }));
+  }else if(S.view === 'discover' && S.error){
+    state.append(h('div', { class: 'msg err' }, S.error, h('br'), h('button', { class: 'btn primary', onclick: () => load(true) }, 'Try again')));
+  }else if(!list.length){
+    const txt = S.view === 'favs' ? 'No favourites yet. Tap the heart on a station to keep it here.'
+              : S.view === 'recent' ? 'Stations you play will show up here.'
+              : 'No stations found. Try another genre or country.';
+    state.append(h('div', { class: 'msg' }, txt));
+  }else if(S.view === 'discover' && S.more){
+    state.append(h('button', { class: 'btn more', disabled: S.loading, onclick: () => load(false) }, S.loading ? 'Loading…' : 'Show more'));
+  }
+  renderPlayer();
+}
+function renderPlayer(){
+  const p = $('#player');
+  p.hidden = !S.cur;
+  if(!S.cur) return;
+  const c = S.cur, on = S.status === 'playing' || S.status === 'loading';
+  $('#pArt').replaceWith(Object.assign(art(c), { id: 'pArt' }));
+  $('#pName').textContent = c.name;
+  const stEl = $('#pStatus');
+  stEl.className = 'status' + (S.status === 'playing' ? ' live' : S.status === 'error' ? ' error' : '');
+  stEl.textContent = S.status === 'playing' ? 'Live' : S.status === 'loading' ? 'Connecting…' : S.status === 'error' ? S.msg
+                   : S.status === 'paused' ? 'Paused' : 'Tap play to listen';
+  const pp = $('#pPlay'); setIcon(pp, on ? 'pause' : 'play'); pp.setAttribute('aria-label', on ? 'Pause' : 'Play');
+  setIcon($('#pPrev'), 'prev'); setIcon($('#pNext'), 'next');
+  const f = $('#pFav'); setIcon(f, 'heart'); f.classList.toggle('on', isFav(c.id));
+  f.setAttribute('aria-label', isFav(c.id) ? 'Remove from favourites' : 'Add to favourites');
+  const sl = $('#pSleep'); setIcon(sl, 'moon');
+  sl.classList.toggle('on', !!SLEEP[sleepIdx]);
+  sl.setAttribute('aria-label', 'Sleep timer: ' + (SLEEP[sleepIdx] ? SLEEP[sleepIdx] + ' minutes' : 'off'));
+  if(SLEEP[sleepIdx]) sl.append(h('span', { class: 'lab' }, SLEEP[sleepIdx] + 'm'));
+}
+
+/* ---------- actions ---------- */
+function toggleFav(s){
+  S.favs = isFav(s.id) ? S.favs.filter(f => f.id !== s.id) : [s, ...S.favs];
+  store.set('favs', S.favs);
+  render();
+}
+function setView(v){
+  S.view = v; S.q = ''; $('#q').value = '';
+  if(v === 'discover') load(true); else render();
+}
+let qTimer;
+$('#q').addEventListener('input', e => {
+  S.q = e.target.value;
+  clearTimeout(qTimer);
+  if(S.view === 'discover') qTimer = setTimeout(() => load(true), 350); else render();
+});
+$('#country').addEventListener('change', e => { S.cc = e.target.value; store.set('cc', S.cc); load(true); });
+$('#pPlay').addEventListener('click', toggle);
+$('#pPrev').addEventListener('click', () => step(-1));
+$('#pNext').addEventListener('click', () => step(1));
+$('#pFav').addEventListener('click', () => S.cur && toggleFav(S.cur));
+$('#pSleep').addEventListener('click', cycleSleep);
+$('#pVol').value = audio.volume;
+$('#pVol').addEventListener('input', e => { audio.volume = +e.target.value; store.set('vol', audio.volume); });
+document.addEventListener('keydown', e => {
+  if(e.code === 'Space' && !/INPUT|SELECT|TEXTAREA|BUTTON/.test(document.activeElement.tagName)){ e.preventDefault(); toggle(); }
+});
+
+/* ---------- boot ---------- */
+fillCountries([['IE', 'Ireland'], ['GB', 'United Kingdom'], ['US', 'United States'], ['FR', 'France'], ['DE', 'Germany'], ['ES', 'Spain'], ['IT', 'Italy']]);
+if(S.cur) S.status = 'idle';
+render();
+load(true);
+loadCountries();
+})();
+</script>
+</body>
+</html>
